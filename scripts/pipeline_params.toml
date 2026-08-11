@@ -1,0 +1,224 @@
+# =============================================================================
+# NarratoAI 命令行流水线参数（你实际在用的配置）
+# =============================================================================
+#
+# 小白三步走：
+#   1. 准备一个视频文件
+#   2. 把下面「视频路径」改成你的视频
+#   3. 在终端运行（见文件最底部）
+#
+# 默认效果：自动看画面生成新解说脚本 → 再自动配音合成成片
+#
+# 路径可以写：
+#   - 相对路径：相对项目根目录 NarratoAI/，例如 resource/videos/demo.mp4
+#   - 绝对路径：例如 "/Users/你/Movies/demo.mp4"
+# =============================================================================
+
+
+# =============================================================================
+# 【必看】入口开关（最常用的 4 项）
+# =============================================================================
+
+# 【1】你的原视频（必改成自己的路径）
+# 单文件用 video_origin_path；多文件可改用 video_origin_paths = ["a.mp4", "b.mp4"]
+video_origin_path = "resource/videos/8月10日 (6).mp4"
+# video_origin_paths = ["resource/videos/part1.mp4", "resource/videos/part2.mp4"]
+
+# 【2】脚本来源
+#   "generate" = 每次重新生成解说脚本（推荐第一次用；会调用 config.toml 里的 AI）
+#   "existing" = 不生成，直接用下面 video_clip_json_path 那份旧脚本
+script_source = "generate"
+
+# 【3】生成脚本后，要不要直接做成片？
+#   true  = 生成脚本 + 配音 + 合成视频（一条龙）
+#   false = 只生成脚本 JSON，不合成视频
+render_video = true
+
+# 【4】怎么生成脚本？（仅 script_source = "generate" 时生效）
+#   "auto"  = 看画面抽帧写解说（推荐；不用准备字幕、不用选类型）
+#   "short" = 短剧混剪（必须自己准备字幕文件）
+generate_mode = "auto"
+
+
+# =============================================================================
+# 用旧脚本时（script_source = "existing"）
+# =============================================================================
+# 剪辑脚本 JSON 路径。existing 时必填；generate 时会被新生成的脚本路径覆盖。
+video_clip_json_path = "resource/scripts/demo_15s_script.json"
+
+
+# =============================================================================
+# 短剧模式字幕（仅 generate_mode = "short" 时需要）
+# =============================================================================
+# 单字幕：
+# original_subtitle_path = "resource/srt/你的字幕.srt"
+# 多字幕（多视频时一一对应）：
+# original_subtitle_paths = ["resource/srt/part1.srt", "resource/srt/part2.srt"]
+
+
+# =============================================================================
+# 脚本生成相关（可选）
+# =============================================================================
+
+# 视频主题提示，写给 AI 看，帮助文案更贴题。可留空。
+# 例如: "情侣搞笑日常" / "产品开箱" / "逆袭反转短剧"
+video_theme = ""
+
+# 额外自定义提示词，会拼进生成指令。可留空。
+# 例如: "语气轻松口语化，每段不超过 20 字"
+custom_prompt = ""
+
+# 新脚本保存路径。注释掉或留空时，自动生成到 resource/scripts/auto_auto_时间戳.json
+# script_output_path = "resource/scripts/my_new_script.json"
+
+# --- 抽帧（仅 auto 模式主要用到；越小越细、越慢、API 费用越高）---
+# 每隔多少「秒」抽一帧做视觉分析。例如 5 = 大约每 5 秒一帧。
+frame_interval = 5
+# 每批送给视觉模型的图片数量。越大请求次数越少，单次上下文越大。
+vision_batch_size = 5
+# 视觉分析并发数。本地/限流接口建议 1；稳定高速接口可调到 2~4。
+vision_max_concurrency = 1
+
+# --- 仅 short 模式文风（auto 模式会忽略）---
+# 短剧类型，影响解说文风，例如: "逆袭/复仇" / "甜宠" / "悬疑"
+drama_type = "逆袭/复仇"
+# 期望剪出的片段数量量级（给生成逻辑参考，不是严格帧数）
+custom_clips = 5
+
+
+# =============================================================================
+# 配音 / 音量 / BGM
+# =============================================================================
+#
+# 声音混在一起听起来怪时，优先改这三行：
+#   - 只要 AI 配音：      original_volume = 0.0，tts_volume = 1.0
+#   - 轻原声 + 配音：    original_volume = 0.2~0.4，tts_volume = 1.0
+#   - 原声为主 + 轻解说： original_volume = 1.0~1.2，tts_volume = 0.6~0.8
+#
+# 说明：脚本里的 OST 字段也会影响是否保留原声
+#   OST=0 纯解说（裁剪时去掉原声）
+#   OST=1 只播原片
+#   OST=2 原声 + 解说叠在一起（最终还会再乘 original_volume）
+# =============================================================================
+
+# TTS 引擎。常用: "edge_tts"（免费在线，推荐入门）
+# 项目还可能支持本地/其它引擎（如 indextts / voxcpm 等），需先在 config.toml 配好。
+tts_engine = "edge_tts"
+
+# 音色名称。edge_tts 示例：
+#   女声: "zh-CN-XiaoyiNeural-Female" / "zh-CN-XiaoxiaoNeural-Female"
+#   男声: "zh-CN-YunxiNeural-Male" / "zh-CN-YunjianNeural-Male"
+voice_name = "zh-CN-XiaoyiNeural-Female"
+
+# 语速倍率。1.0 = 正常；>1 更快，<1 更慢。常见范围 0.8 ~ 1.3
+voice_rate = 1.0
+
+# 音调倍率。1.0 = 正常；多数引擎支持程度不同，edge_tts 一般可微调。
+voice_pitch = 1.0
+
+# AI 配音音量。1.0 = 正常；可 0.0 ~ 2.0 左右。
+tts_volume = 1.0
+
+# 原片声音音量。
+#   0.0 = 不要原声（只要配音时设这个）
+#   0.2~0.4 = 保留一点环境音/底噪
+#   1.0~1.2 = 原声较明显（容易和配音抢）
+original_volume = 0
+
+# BGM 类型：
+#   "random" = 从 resource/songs/ 里随机选一首（目录为空则没有 BGM）
+#   "custom" = 使用下面 bgm_file 指定的文件
+#   "sonilo" = 可选 AI 配乐（需配置 Sonilo，失败会回退 random）
+bgm_type = "random"
+
+# 自定义 BGM 文件路径。仅 bgm_type = "custom" 时需要。
+# 例如: "resource/songs/my_bgm.mp3"
+bgm_file = ""
+
+# 背景音乐音量。常见 0.1 ~ 0.4；不要 BGM 就设 0.0。
+bgm_volume = 0.3
+
+# 是否启用 Sonilo AI 音效（可选功能，默认关闭）。
+# true 会把成片上传生成音效再混入；失败不影响主流程。需额外 API 配置。
+sonilo_sfx_enabled = false
+
+
+# =============================================================================
+# 画面与字幕
+# =============================================================================
+
+# 成片画幅比例。常见: "9:16"（竖屏短视频）/ "16:9"（横屏）/ "1:1"
+video_aspect = "9:16"
+
+# 视频/解说语言标记。例如 "zh-CN" / "en-US"（影响生成与字幕语言倾向）
+video_language = "zh-CN"
+
+# 合成时的线程数。CPU 强可开大一点，例如 4 / 8 / 12。
+n_threads = 8
+
+# 是否烧录字幕到成片。true = 有字幕；false = 无字幕。
+subtitle_enabled = true
+
+# 字幕字体文件名（放在 resource/fonts/ 下）或可用字体名。
+# 项目自带: "SourceHanSansCN-Regular.otf"
+font_name = "SourceHanSansCN-Regular.otf"
+
+# 字幕字号。竖屏常见 32~48，越大越醒目。
+font_size = 36
+
+# 字幕文字颜色（前景）。十六进制，例如 "#FFFFFF" 白色。
+text_fore_color = "#FFFFFF"
+
+# 字幕描边颜色。例如 "#000000" 黑色描边，提升可读性。
+stroke_color = "#000000"
+
+# 字幕描边宽度。0 = 无描边；常见 1.0 ~ 2.0。
+stroke_width = 1.5
+
+# 字幕位置：
+#   "bottom"  = 底部（最常用）
+#   "top"     = 顶部
+#   "center"  = 居中
+#   "custom"  = 用下面 custom_position 自定义垂直位置
+subtitle_position = "bottom"
+
+# 自定义字幕垂直位置（百分比 0~100）。仅 subtitle_position = "custom" 时生效。
+# 例如 70.0 约在画面偏下。
+custom_position = 70.0
+
+# 是否对最终成片再自动语音转字幕（额外一步，默认关）。
+# true 时会走转写后端，耗时更长，需相关 API/本地服务可用。
+subtitle_auto_transcribe_enabled = false
+
+
+# =============================================================================
+# 运行控制
+# =============================================================================
+
+# 试跑模式。true = 尽量只检查/演练，不真正完整生成（具体行为以流水线实现为准）。
+# 日常正式出片请保持 false。
+dry_run = false
+
+# 任务名前缀。会出现在日志和 storage/tasks/ 目录名里，方便区分多次运行。
+# 例如 "cli" -> cli-20260811-182720-xxxx
+task_name = "cli"
+
+
+# =============================================================================
+# 终端命令（在项目根目录执行）
+# =============================================================================
+#
+#   cd /Users/hpstream/Desktop/github/NarratoAI
+#
+#   # 先检查有没有问题（不花钱、不生成）
+#   uv run python scripts/run_pipeline.py --check-only
+#
+#   # 正式开跑
+#   uv run python scripts/run_pipeline.py
+#
+#   # 指定别的参数文件
+#   uv run python scripts/run_pipeline.py -p scripts/pipeline_params.toml
+#
+# 成片在: storage/tasks/某个文件夹/combined.mp4
+# 新脚本在: resource/scripts/auto_auto_时间戳.json
+# =============================================================================
