@@ -156,6 +156,7 @@ class OpenAICompatibleVisionProvider(_OpenAICompatibleBase, VisionModelProvider)
         prompt: str,
         batch_size: int = 10,
         max_concurrency: int = 1,
+        progress_callback=None,
         **kwargs,
     ) -> List[str]:
         logger.info(f"开始使用 OpenAI 兼容接口 ({self.model_name}) 分析 {len(images)} 张图片")
@@ -170,22 +171,64 @@ class OpenAICompatibleVisionProvider(_OpenAICompatibleBase, VisionModelProvider)
             (index // batch_size, processed_images[index : index + batch_size])
             for index in range(0, len(processed_images), batch_size)
         ]
+        total_batches = len(batches)
+        completed_batches = 0
+        progress_lock = asyncio.Lock()
+
+        def report_progress(percent: float, message: str) -> None:
+            if not progress_callback:
+                return
+            try:
+                progress_callback(percent, message)
+            except Exception:
+                logger.opt(exception=True).debug("图片分析进度回调执行失败")
+
+        report_progress(0, f"视觉图片分析准备完成，共 {len(processed_images)} 张图片，{total_batches} 个批次")
 
         async def run_batch(batch_index: int, batch: List[PIL.Image.Image]) -> tuple[int, str]:
+            nonlocal completed_batches
             logger.info(f"处理第 {batch_index + 1} 批，共 {len(batch)} 张图片")
+            report_progress(
+                (batch_index / max(1, total_batches)) * 100,
+                f"开始分析图片批次 {batch_index + 1}/{total_batches}，共 {len(batch)} 张",
+            )
             async with semaphore:
                 try:
-                    result = await self._analyze_batch(batch, prompt, **kwargs)
+                    result = await self._analyze_batch(
+                        batch,
+                        prompt,
+                        progress_callback=progress_callback,
+                        batch_index=batch_index,
+                        total_batches=total_batches,
+                        **kwargs,
+                    )
                     return batch_index, result
                 except Exception as exc:
                     logger.error(f"批次 {batch_index + 1} 处理失败: {exc}")
                     return batch_index, f"批次处理失败: {exc}"
+                finally:
+                    async with progress_lock:
+                        completed_batches += 1
+                        progress = 40 + (completed_batches / max(1, total_batches)) * 50
+                        report_progress(
+                            progress,
+                            f"图片批次完成 {completed_batches}/{total_batches}",
+                        )
 
         completed = await asyncio.gather(*(run_batch(index, batch) for index, batch in batches))
         completed.sort(key=lambda item: item[0])
+        report_progress(100, "视觉图片分析完成")
         return [result for _, result in completed]
 
-    async def _analyze_batch(self, batch: List[PIL.Image.Image], prompt: str, **kwargs) -> str:
+    async def _analyze_batch(
+        self,
+        batch: List[PIL.Image.Image],
+        prompt: str,
+        progress_callback=None,
+        batch_index: int | None = None,
+        total_batches: int | None = None,
+        **kwargs,
+    ) -> str:
         content = [{"type": "text", "text": prompt}]
         for img in batch:
             content.append(
@@ -204,6 +247,49 @@ class OpenAICompatibleVisionProvider(_OpenAICompatibleBase, VisionModelProvider)
             timeout_override=config.app.get("llm_vision_timeout", 120),
         )
 
+        def report_progress(message: str) -> None:
+            if not progress_callback:
+                return
+            try:
+                if batch_index is not None and total_batches:
+                    base = 40 + (batch_index / max(1, total_batches)) * 50
+                    progress_callback(base, message)
+                else:
+                    progress_callback(0, message)
+            except Exception:
+                logger.opt(exception=True).debug("批次请求进度回调执行失败")
+
+        timeout_seconds = float(config.app.get("llm_vision_timeout", 120))
+        heartbeat_task: asyncio.Task | None = None
+        finished = asyncio.Event()
+
+        async def heartbeat() -> None:
+            elapsed = 0
+            batch_label = (
+                f"批次 {batch_index + 1}/{total_batches}"
+                if batch_index is not None and total_batches
+                else "当前批次"
+            )
+            logger.info(f"{batch_label} 开始请求视觉模型，包含 {len(batch)} 张图片")
+            report_progress(f"开始请求视觉模型，批次包含 {len(batch)} 张图片")
+            while not finished.is_set():
+                await asyncio.sleep(15)
+                if finished.is_set():
+                    break
+                elapsed += 15
+                percent = min(99.0, (elapsed / max(1.0, timeout_seconds)) * 100)
+                if batch_index is not None and total_batches:
+                    base = 40 + (batch_index / max(1, total_batches)) * 50
+                    progress = min(base + 49.0, base + (percent / 100.0) * 49.0)
+                else:
+                    progress = percent
+                logger.info(f"{batch_label} 仍在等待模型返回，已等待 {elapsed}s")
+                try:
+                    if progress_callback:
+                        progress_callback(progress, f"批次请求中，已等待 {elapsed}s")
+                except Exception:
+                    logger.opt(exception=True).debug("批次请求等待心跳回调执行失败")
+
         try:
             generation_overrides = dict(kwargs)
             completion_options = self._build_chat_completion_options(
@@ -212,6 +298,7 @@ class OpenAICompatibleVisionProvider(_OpenAICompatibleBase, VisionModelProvider)
                 max_tokens=generation_overrides.pop("max_tokens", None),
                 **generation_overrides,
             )
+            heartbeat_task = asyncio.create_task(heartbeat())
             response = await client.chat.completions.create(
                 model=model_name,
                 messages=messages,
@@ -237,6 +324,14 @@ class OpenAICompatibleVisionProvider(_OpenAICompatibleBase, VisionModelProvider)
         except Exception as exc:
             logger.error(f"OpenAI 兼容接口调用失败: {exc}")
             raise APICallError(f"调用失败: {exc}")
+        finally:
+            finished.set()
+            if heartbeat_task:
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
 
     def _image_to_base64(self, img: PIL.Image.Image) -> str:
         img_buffer = io.BytesIO()

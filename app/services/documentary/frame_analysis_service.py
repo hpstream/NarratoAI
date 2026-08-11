@@ -76,21 +76,47 @@ JSON 必须包含以下键：
                 f"请在设置中配置 text_{text_provider}_api_key 和 text_{text_provider}_model_name"
             )
 
-        markdown_output = parse_frame_analysis_to_markdown(analysis_json_path)
-        narration_input = self._build_narration_input(
-            markdown_output=markdown_output,
-            video_theme=video_theme,
-            custom_prompt=custom_prompt,
-        )
-        narration_raw = generate_narration(
-            narration_input,
-            text_api_key,
-            base_url=text_base_url,
-            model=text_model,
-        )
-        narration_items = self._parse_narration_items(narration_raw)
+        narration_items: list[dict[str, Any]] | None = None
 
-        final_script = [{**item, "OST": 2} for item in narration_items]
+        # 1) 优先短提示词：代理 120s 超时下更稳，完整长模板容易 524。
+        try:
+            narration_items = self._generate_compact_narration_items(
+                analysis_result=analysis_result,
+                api_key=text_api_key,
+                base_url=text_base_url,
+                model=text_model,
+                video_theme=video_theme,
+                custom_prompt=custom_prompt,
+            )
+        except Exception as exc:
+            logger.warning(f"精简解说文案生成失败，尝试完整模板: {exc}")
+
+        # 2) 完整模板（可能较慢）
+        if not narration_items:
+            markdown_output = parse_frame_analysis_to_markdown(analysis_json_path)
+            narration_input = self._build_narration_input(
+                markdown_output=markdown_output,
+                video_theme=video_theme,
+                custom_prompt=custom_prompt,
+            )
+            try:
+                narration_raw = generate_narration(
+                    narration_input,
+                    text_api_key,
+                    base_url=text_base_url,
+                    model=text_model,
+                )
+                narration_items = self._parse_narration_items(narration_raw)
+            except Exception as exc:
+                logger.warning(f"文本生成失败，启用视觉描述兜底: {exc}")
+                narration_items = self._build_fallback_narration_items(analysis_result)
+
+        final_script = [
+            {**item, "_id": index + 1, "OST": item.get("OST", 2)}
+            for index, item in enumerate(narration_items or [])
+        ]
+        if not final_script:
+            raise RuntimeError("未能生成任何解说文案片段")
         progress(100, "脚本生成完成")
         return final_script
 
@@ -190,6 +216,198 @@ JSON 必须包含以下键：
         if not items:
             raise ValueError("解说文案格式错误，无法解析JSON或缺少items字段")
 
+        return items
+
+    def _generate_compact_narration_items(
+        self,
+        *,
+        analysis_result: dict[str, Any],
+        api_key: str,
+        base_url: str,
+        model: str,
+        video_theme: str = "",
+        custom_prompt: str = "",
+    ) -> list[dict[str, Any]]:
+        """用短提示词生成解说文案，降低代理超时概率。"""
+        from openai import OpenAI
+
+        timeline = self._build_compact_frame_timeline(analysis_result)
+        if not timeline:
+            raise ValueError("没有可用的画面时间线，无法生成精简解说")
+
+        context_bits: list[str] = []
+        if (video_theme or "").strip():
+            context_bits.append(f"主题：{video_theme.strip()}")
+        if (custom_prompt or "").strip():
+            context_bits.append(f"要求：{custom_prompt.strip()}")
+        context = ("\n".join(context_bits) + "\n") if context_bits else ""
+
+        desc_lines = [f"{item['timestamp']}: {item['picture']}" for item in timeline]
+        prompt = (
+            "根据画面时间线写短视频解说文案。\n"
+            "要求：每句15-25字，口语化，有节奏；严禁虚构时间戳；只输出 JSON。\n"
+            '格式：{"items":[{"timestamp":"开始-结束","picture":"画面","narration":"解说"}]}\n'
+            f"{context}"
+            "画面：\n"
+            + "\n".join(desc_lines)
+        )
+
+        client = OpenAI(api_key=api_key, base_url=base_url, timeout=90, max_retries=1)
+        response = client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": "你是短视频解说文案助手，只输出合法 JSON。"},
+                {"role": "user", "content": prompt},
+            ],
+            temperature=0.7,
+            max_tokens=800,
+        )
+        content = ""
+        if response.choices:
+            content = response.choices[0].message.content or ""
+        items = self._parse_narration_items(content)
+        # 时间戳以视觉分析时间线为准，模型只负责文案，避免改写切片区间。
+        enriched: list[dict[str, Any]] = []
+        for index, base in enumerate(timeline):
+            item = items[index] if index < len(items) else {}
+            timestamp = str(base.get("timestamp") or "").strip()
+            picture = str(item.get("picture") or base.get("picture") or "").strip()
+            narration = str(item.get("narration") or "").strip()
+            if not narration:
+                narration = self._shorten_for_speech(picture)
+            if not timestamp:
+                continue
+            enriched.append(
+                {
+                    "timestamp": timestamp,
+                    "picture": picture or narration,
+                    "narration": narration,
+                }
+            )
+        if not enriched:
+            raise ValueError("精简解说文案解析后为空")
+        return enriched
+
+    def _build_compact_frame_timeline(self, analysis_result: dict[str, Any]) -> list[dict[str, str]]:
+        artifact = analysis_result.get("analysis_artifact") or {}
+        frames = artifact.get("frame_observations") if isinstance(artifact, dict) else None
+        timeline: list[dict[str, str]] = []
+
+        if isinstance(frames, list) and frames:
+            ordered = [f for f in frames if isinstance(f, dict)]
+            for index, frame in enumerate(ordered):
+                start = str(frame.get("timestamp") or "").strip()
+                if not start:
+                    continue
+                if index + 1 < len(ordered):
+                    end = str(ordered[index + 1].get("timestamp") or "").strip() or start
+                else:
+                    # 最后一帧：用本帧时间 + 5 秒，或沿用批次 time_range 终点
+                    end = self._estimate_segment_end(start, frame.get("time_range"))
+                picture = str(frame.get("observation") or "").strip()
+                if not picture:
+                    continue
+                timeline.append(
+                    {
+                        "timestamp": f"{start}-{end}",
+                        "picture": self._shorten_for_speech(picture, max_chars=80),
+                    }
+                )
+            if timeline:
+                return timeline
+
+        for clip in analysis_result.get("video_clip_json") or []:
+            if not isinstance(clip, dict):
+                continue
+            timestamp = str(clip.get("timestamp") or "").strip()
+            picture = str(clip.get("picture") or "").strip()
+            if timestamp and picture:
+                timeline.append(
+                    {
+                        "timestamp": timestamp,
+                        "picture": self._shorten_for_speech(picture, max_chars=80),
+                    }
+                )
+        return timeline
+
+    def _estimate_segment_end(self, start: str, time_range: Any) -> str:
+        start_ms = self._timestamp_to_milliseconds(start)
+        end_ms = start_ms + 5000
+        range_text = str(time_range or "").strip()
+        if "-" in range_text:
+            range_end = range_text.split("-", 1)[1].strip()
+            if range_end:
+                range_end_ms = self._timestamp_to_milliseconds(range_end)
+                # 批次终点若晚于当前帧，优先用它；否则至少保底 5 秒，避免 0 时长片段。
+                if range_end_ms > start_ms:
+                    end_ms = max(end_ms, range_end_ms)
+        hours = end_ms // 3_600_000
+        minutes = (end_ms % 3_600_000) // 60_000
+        seconds = (end_ms % 60_000) // 1000
+        millis = end_ms % 1000
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+    @staticmethod
+    def _shorten_for_speech(text: str, max_chars: int = 40) -> str:
+        cleaned = re.sub(r"\s+", "", (text or "").strip())
+        if not cleaned:
+            return "画面内容暂不可用。"
+        if len(cleaned) <= max_chars:
+            return cleaned
+        cut = cleaned[: max_chars - 1]
+        for sep in ("，", "。", "；", "、", ","):
+            pos = cut.rfind(sep)
+            if pos >= 12:
+                return cut[:pos]
+        return cut + "…"
+
+    def _build_fallback_narration_items(self, analysis_result: dict[str, Any]) -> list[dict[str, Any]]:
+        timeline = self._build_compact_frame_timeline(analysis_result)
+        if timeline:
+            return [
+                {
+                    "timestamp": item["timestamp"],
+                    "picture": item["picture"],
+                    "narration": self._shorten_for_speech(item["picture"], max_chars=36),
+                }
+                for item in timeline
+            ]
+
+        video_clip_json = analysis_result.get("video_clip_json") or []
+        items: list[dict[str, Any]] = []
+        for clip in video_clip_json:
+            if not isinstance(clip, dict):
+                continue
+            timestamp = str(clip.get("timestamp", "") or "")
+            picture = str(clip.get("picture", "") or "").strip()
+            if not picture:
+                picture = "离线降级：当前批次未获得可用画面描述。"
+            items.append(
+                {
+                    "timestamp": timestamp,
+                    "picture": picture,
+                    "narration": self._shorten_for_speech(picture, max_chars=36),
+                }
+            )
+        if items:
+            return items
+
+        analysis_artifact = analysis_result.get("analysis_artifact") or {}
+        batches = analysis_artifact.get("batches") if isinstance(analysis_artifact, dict) else []
+        for batch in batches or []:
+            if not isinstance(batch, dict):
+                continue
+            timestamp = str(batch.get("time_range", "") or "")
+            summary = str(batch.get("overall_activity_summary") or batch.get("fallback_summary") or "").strip()
+            if not summary:
+                summary = "离线降级：当前批次未获得可用画面描述。"
+            items.append(
+                {
+                    "timestamp": timestamp,
+                    "picture": summary,
+                    "narration": self._shorten_for_speech(summary, max_chars=36),
+                }
+            )
         return items
 
     def _build_narration_input(self, *, markdown_output: str, video_theme: str, custom_prompt: str) -> str:
@@ -366,6 +584,24 @@ JSON 必须包含以下键：
                 video_theme=video_theme,
                 custom_prompt=custom_prompt,
             )
+
+            def on_batch_progress(percent: float, message: str = "") -> None:
+                try:
+                    value = float(percent)
+                except (TypeError, ValueError):
+                    value = 0.0
+                if 0.0 <= value <= 1.0:
+                    value *= 100
+                value = max(0.0, min(100.0, value))
+
+                batch_span = 25 / max(1, total)
+                batch_start = 40 + (batch_index / max(1, total)) * 25
+                overall = batch_start + (value / 100.0) * batch_span
+                progress_callback(
+                    overall,
+                    f"批次 {batch_index + 1}/{total}: {message or '处理中'}",
+                )
+
             try:
                 async with semaphore:
                     raw_results = await analyzer.analyze_images(
@@ -373,6 +609,7 @@ JSON 必须包含以下键：
                         prompt=prompt,
                         batch_size=max(1, len(frame_paths)),
                         max_concurrency=1,
+                        progress_callback=on_batch_progress,
                     )
                 raw_response, error_message = self._extract_batch_response(raw_results)
                 if error_message:
@@ -715,10 +952,10 @@ JSON 必须包含以下键：
             entry = raw_observations[index] if index < len(raw_observations) else {}
             if isinstance(entry, dict):
                 observation = str(entry.get("observation", "") or "")
-                timestamp = str(entry.get("timestamp", "") or "")
             else:
                 observation = str(entry or "")
-                timestamp = ""
+            # 时间戳以关键帧文件名为准，避免模型胡写 00:00:01 这类假时间。
+            timestamp = self._timestamp_from_keyframe_name(frame_path)
             frame_observations.append(
                 {
                     "frame_path": frame_path,

@@ -7,6 +7,8 @@
 
 import asyncio
 import os
+import sys
+from types import ModuleType
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -48,7 +50,24 @@ class TwelveLabsProviderUnitTests(unittest.TestCase):
 
         img = PIL.Image.new("RGB", (64, 64), (200, 30, 30))
 
-        with patch.object(provider, "_build_client", return_value=fake_client), \
+        fake_twelvelabs = ModuleType("twelvelabs")
+        fake_types = ModuleType("twelvelabs.types")
+        fake_video_context = ModuleType("twelvelabs.types.video_context")
+        fake_video_context.VideoContext_AssetId = lambda asset_id: asset_id
+        fake_errors = ModuleType("twelvelabs.errors")
+        fake_errors.BadRequestError = type("BadRequestError", (Exception,), {})
+        fake_errors.ForbiddenError = type("ForbiddenError", (Exception,), {})
+        fake_errors.TooManyRequestsError = type("TooManyRequestsError", (Exception,), {})
+
+        with patch.dict(
+            sys.modules,
+            {
+                "twelvelabs": fake_twelvelabs,
+                "twelvelabs.types": fake_types,
+                "twelvelabs.types.video_context": fake_video_context,
+                "twelvelabs.errors": fake_errors,
+            },
+        ), patch.object(provider, "_build_client", return_value=fake_client), \
              patch.object(provider, "_frames_to_clip", return_value="/tmp/clip.mp4"), \
              patch("app.services.llm.twelvelabs_provider.os.path.getsize", return_value=1234), \
              patch("builtins.open", MagicMock()):

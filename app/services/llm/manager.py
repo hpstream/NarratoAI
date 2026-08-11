@@ -4,6 +4,7 @@
 统一管理所有大模型服务提供商，提供简单的工厂方法来创建和获取服务实例
 """
 
+import os
 from typing import Dict, Type, Optional, Tuple
 from loguru import logger
 
@@ -83,6 +84,8 @@ class LLMServiceManager:
         """
         config_prefix = f"{model_type}_{provider_name}"
         api_key = config.app.get(f"{config_prefix}_api_key")
+        if not api_key and provider_name == "doubao" and model_type == "vision":
+            api_key = os.getenv("ARK_API_KEY")
         model_name = config.app.get(f"{config_prefix}_model_name")
         base_url = config.app.get(f"{config_prefix}_base_url")
 

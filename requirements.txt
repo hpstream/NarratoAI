@@ -28,6 +28,9 @@ tenacity>=9.0.0
 # 如果使用 TwelveLabs Pegasus 视频理解作为视觉提供商，取消注释下面的行
 # twelvelabs>=1.2.8
 
+# 如果使用 Doubao / 火山方舟 视觉提供商，取消注释下面的行
+# volcenginesdkarkruntime
+
 # 如果需要本地语音识别，取消注释下面的行
 # faster-whisper>=1.0.1
 

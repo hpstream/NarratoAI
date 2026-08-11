@@ -109,6 +109,7 @@ class VisionModelProvider(BaseLLMProvider):
                            prompt: str,
                            batch_size: int = 10,
                            max_concurrency: int = 1,
+                           progress_callback=None,
                            **kwargs) -> List[str]:
         """
         分析图片并返回结果
@@ -118,6 +119,7 @@ class VisionModelProvider(BaseLLMProvider):
             prompt: 分析提示词
             batch_size: 批处理大小
             max_concurrency: 最大并发批次数（实现支持时生效）
+            progress_callback: 进度回调，接收 (percent, message)
             **kwargs: 其他参数
             
         Returns:

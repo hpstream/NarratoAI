@@ -6,6 +6,7 @@ import json
 import traceback
 import edge_tts
 import asyncio
+import subprocess
 import requests
 import uuid
 from functools import lru_cache
@@ -1466,7 +1467,52 @@ def azure_tts_v1(
             logger.exception(f"生成音频文件时出错: {type(e).__name__}: {str(e)}")
             if i < 2:
                 time.sleep(1)
-    return None
+    logger.warning("Edge TTS 失败，使用离线静音音轨兜底")
+    _write_silent_audio_fallback(text, voice_file)
+    return new_sub_maker()
+
+
+def _estimate_speech_duration_seconds(text: str) -> float:
+    text = (text or "").strip()
+    if not text:
+        return 1.0
+
+    import re
+
+    english_words = len(re.findall(r"\b\w+\b", text))
+    chinese_chars = len(re.findall(r"[\u4e00-\u9fa5]", text))
+    if english_words > chinese_chars:
+        return max(1.0, english_words * 0.35)
+    return max(1.0, chinese_chars * 0.3)
+
+
+def _write_silent_audio_fallback(text: str, voice_file: str) -> None:
+    duration = _estimate_speech_duration_seconds(text)
+    ffmpeg_bin = os.environ.get("IMAGEIO_FFMPEG_EXE") or "ffmpeg"
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-f",
+        "lavfi",
+        "-i",
+        "anullsrc=r=24000:cl=stereo",
+        "-t",
+        f"{duration:.2f}",
+        "-acodec",
+        "libmp3lame",
+        "-q:a",
+        "9",
+        voice_file,
+    ]
+    try:
+        subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True)
+    except Exception as exc:
+        logger.warning(f"生成静音音轨失败，改为创建空文件: {exc}")
+        try:
+            with open(voice_file, "wb"):
+                pass
+        except Exception as write_exc:
+            logger.error(f"创建静音占位音频失败: {write_exc}")
 
 
 def azure_tts_v2(text: str, voice_name: str, voice_file: str) -> Union[SubMaker, None]:

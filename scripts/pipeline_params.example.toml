@@ -1,0 +1,145 @@
+# =============================================================================
+# NarratoAI 命令行流水线参数（示例模板）
+# =============================================================================
+#
+# 用法:
+#   cp scripts/pipeline_params.example.toml scripts/pipeline_params.toml
+#   编辑 pipeline_params.toml
+#   uv run python scripts/run_pipeline.py
+#   uv run python scripts/run_pipeline.py --check-only
+#
+# 路径可以写相对项目根目录，也可以写绝对路径。
+# =============================================================================
+
+
+# =============================================================================
+# 【必看】入口开关
+# =============================================================================
+
+# 原视频路径（单文件）
+video_origin_path = "resource/videos/demo.mp4"
+# 多视频时可用（可选）:
+# video_origin_paths = ["resource/videos/part1.mp4", "resource/videos/part2.mp4"]
+
+# 脚本来源:
+#   "generate" = 重新生成脚本（调用 config.toml 里的视觉/文本模型）
+#   "existing" = 使用已有脚本 JSON
+script_source = "generate"
+
+# 生成脚本后是否继续成片:
+#   true  = 脚本 + 配音 + 合成
+#   false = 只生成脚本
+render_video = true
+
+# 仅 generate 时生效:
+#   "auto"  = 看画面自动写解说（推荐）
+#   "short" = 短剧混剪（需要字幕）
+generate_mode = "auto"
+
+
+# =============================================================================
+# 脚本与字幕路径
+# =============================================================================
+
+# existing 必填；generate 时会被新脚本路径覆盖
+video_clip_json_path = "resource/scripts/demo_15s_script.json"
+
+# 新脚本输出路径；留空/注释掉则自动生成到 resource/scripts/
+# script_output_path = "resource/scripts/my_script.json"
+
+# short 模式字幕（二选一）:
+# original_subtitle_path = "resource/srt/demo.srt"
+# original_subtitle_paths = ["resource/srt/demo.srt"]
+
+
+# =============================================================================
+# 脚本生成参数（可选）
+# =============================================================================
+
+# 主题提示，帮助 AI 更贴题。可留空。
+video_theme = ""
+# 额外自定义提示词。可留空。
+custom_prompt = ""
+
+# 抽帧间隔（秒）。越小越细、越慢、越贵。
+frame_interval = 3
+# 每批视觉分析图片数。
+vision_batch_size = 10
+# 视觉分析并发数。
+vision_max_concurrency = 2
+
+# short 模式文风；auto 忽略。
+drama_type = "逆袭/复仇"
+# short 模式片段数量参考。
+custom_clips = 5
+
+
+# =============================================================================
+# 配音 / 音量 / BGM
+# =============================================================================
+#
+# 只要配音: original_volume = 0.0, tts_volume = 1.0
+# 轻原声:   original_volume = 0.2~0.4
+# 原声抢话: original_volume 过大（如 1.2）+ OST=2 常见原因
+# =============================================================================
+
+# TTS 引擎，入门推荐 edge_tts
+tts_engine = "edge_tts"
+# 音色名，例如 zh-CN-XiaoyiNeural-Female
+voice_name = "zh-CN-XiaoyiNeural-Female"
+# 语速倍率，1.0 正常
+voice_rate = 1.0
+# 音调倍率，1.0 正常
+voice_pitch = 1.0
+# 配音音量
+tts_volume = 1.0
+# 原片音量；0.0 = 不要原声
+original_volume = 1.2
+# BGM: "random" | "custom" | "sonilo"
+bgm_type = "random"
+# 自定义 BGM 文件（bgm_type=custom 时）
+bgm_file = ""
+# BGM 音量；0.0 = 不要 BGM
+bgm_volume = 0.3
+# Sonilo AI 音效，可选，默认关
+sonilo_sfx_enabled = false
+
+
+# =============================================================================
+# 画面与字幕
+# =============================================================================
+
+# 画幅: "9:16" / "16:9" / "1:1"
+video_aspect = "9:16"
+# 语言标记: "zh-CN" / "en-US"
+video_language = "zh-CN"
+# 合成线程数
+n_threads = 8
+# 是否烧录字幕
+subtitle_enabled = true
+# 字体文件名（resource/fonts/ 下）
+font_name = "SourceHanSansCN-Regular.otf"
+# 字号
+font_size = 36
+# 文字颜色
+text_fore_color = "#FFFFFF"
+# 描边颜色
+stroke_color = "#000000"
+# 描边宽度
+stroke_width = 1.5
+# 位置: "bottom" | "top" | "center" | "custom"
+subtitle_position = "bottom"
+# custom 时的垂直位置百分比 0~100
+custom_position = 70.0
+# 是否对成片再自动转写字幕（默认关）
+subtitle_auto_transcribe_enabled = false
+
+
+# =============================================================================
+# 运行控制
+# =============================================================================
+
+# 试跑模式；正式出片用 false
+dry_run = false
+# 任务名前缀（出现在日志和 storage/tasks/ 目录）
+task_name = "cli"

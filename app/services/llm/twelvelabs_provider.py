@@ -88,6 +88,7 @@ class TwelveLabsVisionProvider(VisionModelProvider):
         prompt: str,
         batch_size: int = 10,
         max_concurrency: int = 1,
+        progress_callback=None,
         **kwargs,
     ) -> List[str]:
         logger.info(
@@ -109,6 +110,14 @@ class TwelveLabsVisionProvider(VisionModelProvider):
 
         async def run_batch(batch_index: int, batch: List[PIL.Image.Image]) -> tuple[int, str]:
             logger.info(f"处理第 {batch_index + 1} 批，共 {len(batch)} 张关键帧")
+            if progress_callback:
+                try:
+                    progress_callback(
+                        (batch_index / max(1, len(batches))) * 100,
+                        f"开始分析关键帧批次 {batch_index + 1}/{len(batches)}，共 {len(batch)} 张",
+                    )
+                except Exception:
+                    logger.opt(exception=True).debug("TwelveLabs 批次进度回调执行失败")
             async with semaphore:
                 try:
                     # SDK 为同步实现，放到线程池中执行以免阻塞事件循环。
@@ -119,6 +128,15 @@ class TwelveLabsVisionProvider(VisionModelProvider):
                 except Exception as exc:  # 与其它 provider 保持一致：批次级降级，不整体失败。
                     logger.error(f"批次 {batch_index + 1} 处理失败: {exc}")
                     return batch_index, f"批次处理失败: {exc}"
+                finally:
+                    if progress_callback:
+                        try:
+                            progress_callback(
+                                40 + ((batch_index + 1) / max(1, len(batches))) * 50,
+                                f"关键帧批次完成 {batch_index + 1}/{len(batches)}",
+                            )
+                        except Exception:
+                            logger.opt(exception=True).debug("TwelveLabs 批次完成回调执行失败")
 
         completed = await asyncio.gather(
             *(run_batch(index, batch) for index, batch in batches)

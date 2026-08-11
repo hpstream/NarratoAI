@@ -29,6 +29,9 @@ dependencies = [
 twelvelabs = [
     "twelvelabs>=1.2.8",
 ]
+doubao = [
+    "volcenginesdkarkruntime",
+]
 local-asr = [
     "faster-whisper>=1.0.1",
 ]

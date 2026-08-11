@@ -32,6 +32,22 @@
     vision_openai_max_tokens = 65536
     vision_openai_thinking_level = "auto"  # auto/off/low/medium/high
 
+    # ===== 可选：Doubao / 火山方舟 视觉 =====
+    # 将 vision_llm_provider 改为 "doubao" 即可启用。
+    # 需要火山方舟 API Key，以及一个支持图像输入的豆包视觉模型。
+    # 参考示例：
+    #   vision_doubao_model_name = "doubao-seed-1-6-vision-250815"
+    #   vision_doubao_api_key = "..."
+    #   vision_doubao_base_url = "https://ark.cn-beijing.volces.com/api/v3"
+    # vision_llm_provider = "doubao"
+    vision_doubao_model_name = ""
+    vision_doubao_api_key = ""
+    vision_doubao_base_url = "https://ark.cn-beijing.volces.com/api/v3"
+    vision_doubao_temperature = 1.0
+    vision_doubao_top_p = 0.95
+    vision_doubao_max_tokens = 65536
+    vision_doubao_thinking_level = "auto"  # auto/off/low/medium/high
+
     # ===== 可选：TwelveLabs Pegasus 视频理解 =====
     # 将 vision_llm_provider 改为 "twelvelabs" 即可启用（默认仍为 openai，不影响现有行为）。
     # Pegasus 是原生的视频理解模型，会把每批关键帧拼成短片后整体理解，更擅长把握镜头内的

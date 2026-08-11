@@ -1,3 +1,4 @@
+import asyncio
 import unittest
 import os
 from tempfile import TemporaryDirectory
@@ -240,6 +241,85 @@ class DocumentaryFrameAnalysisServiceTests(unittest.TestCase):
             self.assertFalse(os.path.exists(target_dir_a))
             self.assertFalse(os.path.exists(target_dir_b))
             self.assertTrue(os.path.exists(keep_dir))
+
+    def test_analyze_batches_reports_progress_for_each_batch(self):
+        service = DocumentaryFrameAnalysisService()
+
+        class FakeAnalyzer:
+            async def analyze_images(
+                self,
+                images,
+                prompt,
+                batch_size=10,
+                max_concurrency=1,
+                progress_callback=None,
+                **kwargs,
+            ):
+                if progress_callback:
+                    progress_callback(0, "准备")
+                    progress_callback(50, "处理中")
+                    progress_callback(100, "完成")
+                return [
+                    """
+{
+  "frame_observations": [
+    {"timestamp": "00:00:00,000", "observation": "第一帧"}
+  ],
+  "overall_activity_summary": "批次摘要"
+}
+""".strip()
+                ]
+
+        progress_events: list[tuple[float, str]] = []
+
+        def progress_callback(percent: float, message: str) -> None:
+            progress_events.append((percent, message))
+
+        batches = [
+            ["/tmp/keyframe_000000_000000000.jpg"],
+            ["/tmp/keyframe_000003_000003000.jpg"],
+        ]
+
+        results = asyncio.run(
+            service._analyze_batches(
+                analyzer=FakeAnalyzer(),
+                batches=batches,
+                custom_prompt="",
+                video_theme="",
+                max_concurrency=1,
+                progress_callback=progress_callback,
+            )
+        )
+
+        self.assertEqual(2, len(results))
+        self.assertTrue(any("批次 1/2" in message for _, message in progress_events))
+        self.assertTrue(any("批次 2/2" in message for _, message in progress_events))
+        self.assertTrue(any(percent > 40 for percent, _ in progress_events))
+
+    def test_fallback_narration_uses_frame_timeline(self):
+        service = DocumentaryFrameAnalysisService()
+        analysis_result = {
+            "analysis_artifact": {
+                "frame_observations": [
+                    {
+                        "timestamp": "00:00:00,000",
+                        "observation": "年轻女性近景，表情震惊害怕，背景是室内沙发。",
+                        "time_range": "00:00:00,000-00:00:10,000",
+                    },
+                    {
+                        "timestamp": "00:00:05,000",
+                        "observation": "男子坐在沙发上摊手解释，女子站着对峙。",
+                        "time_range": "00:00:00,000-00:00:10,000",
+                    },
+                ]
+            },
+            "video_clip_json": [],
+        }
+        items = service._build_fallback_narration_items(analysis_result)
+        self.assertEqual(2, len(items))
+        self.assertEqual("00:00:00,000-00:00:05,000", items[0]["timestamp"])
+        self.assertTrue(items[0]["narration"])
+        self.assertLessEqual(len(items[0]["narration"]), 40)
 
 
 class DocumentaryAnalysisConfigTests(unittest.TestCase):

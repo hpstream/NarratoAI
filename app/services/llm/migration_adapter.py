@@ -147,7 +147,8 @@ class VisionAnalyzerAdapter:
                            images: List[Union[str, Path, PIL.Image.Image]],
                            prompt: str,
                            batch_size: int = 10,
-                           max_concurrency: int = 1) -> List[Dict[str, Any]]:
+                           max_concurrency: int = 1,
+                           progress_callback=None) -> List[Dict[str, Any]]:
         """
         分析图片 - 兼容原有接口
 
@@ -167,6 +168,7 @@ class VisionAnalyzerAdapter:
                 prompt=prompt,
                 batch_size=batch_size,
                 max_concurrency=max_concurrency,
+                progress_callback=progress_callback,
                 api_key=self.api_key,
                 api_base=self.base_url,
             )
